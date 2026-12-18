@@ -170,3 +170,55 @@ def test_function_rank(fake, candidate):
         with pytest.raises(provider.ProviderError, match="непроверяемые"):
             provider.rank(Brief(), pool)
     assert fake[1][1]["json"]["function_call"] == {"name": "rank_offers"}
+
+
+@pytest.mark.parametrize(
+    "exc,expected",
+    [
+        (httpx.ConnectError("CERTIFICATE_VERIFY_FAILED private"), "TLS"),
+        (httpx.ConnectError("getaddrinfo failed private"), "DNS"),
+        (httpx.ConnectError("private"), "порту"),
+        (httpx.ReadTimeout("private"), "время"),
+        (httpx.ProxyError("private"), "прокси"),
+    ],
+)
+@pytest.mark.parametrize("stage", ["OAuth", "разбор брифа"])
+def test_transport_diagnostics(fake, monkeypatch, exc, expected, stage):
+    original = httpx.Client.post
+
+    def fail(client, url, **kwargs):
+        if stage != "OAuth" and url == provider.AUTH_URL:
+            return original(client, url, **kwargs)
+        raise exc
+
+    monkeypatch.setattr(httpx.Client, "post", fail)
+    with pytest.raises(provider.ProviderError) as error:
+        extract()
+    message = str(error.value)
+    assert stage in message and expected in message and "private" not in message
+    assert (":9443" if stage == "OAuth" else ":443") in message
+
+
+def test_doctor(monkeypatch, capsys, tmp_path):
+    import sys
+
+    from tools import local
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["tools.local", "doctor", "--prompt"])
+    monkeypatch.setenv("GIGACHAT_CREDENTIALS", "private")
+    urls = []
+
+    def head(client, url):
+        assert "Authorization" not in client.headers
+        urls.append(url)
+        if url == provider.AUTH_URL:
+            raise httpx.ConnectError("private")
+        return httpx.Response(405)
+
+    monkeypatch.setattr(httpx.Client, "head", head)
+    with pytest.raises(SystemExit) as result:
+        local.main()
+    assert result.value.code == 1 and urls == [provider.AUTH_URL, provider.CHAT_URL]
+    report = capsys.readouterr().out
+    assert "private" not in report and "405" in report and "9443" in report

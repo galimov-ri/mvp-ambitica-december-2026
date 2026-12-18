@@ -37,3 +37,7 @@ AC1–AC5 реализованы в modules/ai, modules/planning, apps/api/servi
 AC9 также проверяет, что при наличии пары статика + digital в жёстком бюджете порядок модели не оставляет только один тип. Для каждой рекомендации модель может выбрать конкретный вопрос байеру для проверки, подтверждающее поле или аналог. Показывать долю бюджета по рассчитанным ставкам. Не терять заданные поля из-за пустых ответов модели. Уточнить периоды из нескольких месяцев и ответы на вопрос о бюджете одним числом.
 
 AC9 — test_model_analysis_to_report_and_excel, test_invented_case_rejected, test_shortlist_before_ai_limit, test_budget_reserved_for_both_formats и test_month_range_and_numeric_reply прошли на обеих БД. [Протокол и ограничения](../../tests/results.md)
+
+AC10. При «Ошибка соединения с GigaChat» различать OAuth и этап модели, показывать адрес и категорию ошибки без сырого исключения. Проверить TLS, DNS, тайм-аут, прокси и отказ подключения на имитациях в tests/test_provider.py. Область — modules/ai/provider.py и docs/architecture.md.
+
+Проверено на SQLite с имитациями HTTP. 71 тест прошёл, включая test_transport_diagnostics и test_doctor. Внешние запросы не выполнялись.

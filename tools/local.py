@@ -76,7 +76,7 @@ def credential(raw):
     return ""
 
 
-def settings(interactive=False, fresh=False):
+def configuration(fresh):
     path = local("gigachat.env")
     values = {}
     if path.is_file() and not fresh:
@@ -94,6 +94,11 @@ def settings(interactive=False, fresh=False):
     else:
         values = {key: os.getenv(key, "").strip() for key in FIELDS}
 
+    return values
+
+
+def settings(interactive=False, fresh=False):
+    values = configuration(fresh)
     key = "" if fresh else credential(values.get("GIGACHAT_CREDENTIALS", ""))
     if interactive:
         while True:
@@ -118,14 +123,18 @@ def settings(interactive=False, fresh=False):
     }:
         raise SystemExit("Проверьте GIGACHAT_SCOPE.")
     values["GIGACHAT_MODEL"] = values.get("GIGACHAT_MODEL") or "GigaChat"
-    if ca := values.get("GIGACHAT_CA"):
+    validate_ca(values.get("GIGACHAT_CA"))
+    return values
+
+
+def validate_ca(ca):
+    if ca:
         try:
             if not Path(ca).resolve().is_relative_to(LOCAL.resolve()):
                 raise SystemExit("Положите сертификат в .local и укажите путь .local/root.pem.")
             ssl.create_default_context().load_verify_locations(ca)
         except (OSError, ValueError):
             raise SystemExit("Проверьте файл GIGACHAT_CA в формате PEM.") from None
-    return values
 
 
 def web_password(values, interactive=False):
@@ -201,7 +210,7 @@ def main():
         "mode",
         nargs="?",
         default="demo",
-        choices=["demo", "config", "check", "gigachat", "test", "live"],
+        choices=["doctor", "demo", "config", "check", "gigachat", "test", "live"],
     )
     parser.add_argument(
         "--prompt", action="store_true", help="Ввести ключ и пароль заново без файла настроек"
@@ -209,8 +218,17 @@ def main():
     parser.add_argument("--port", type=int, default=8000, help="Локальный порт сервера")
     args = parser.parse_args()
     mode = args.mode
+    if mode == "doctor":
+        from modules.ai import provider
+
+        ca = configuration(args.prompt).get("GIGACHAT_CA")
+        validate_ca(ca)
+        print(
+            "Проверка HTTPS без ключа. Ответ HTTP любого статуса подтверждает связь, доступ к модели не проверяется."
+        )
+        raise SystemExit(0 if provider.diagnose(ca) else 1)
     if args.prompt and mode != "gigachat":
-        parser.error("--prompt доступен в режиме gigachat")
+        parser.error("--prompt доступен в режимах gigachat и doctor")
     if mode in ("demo", "gigachat"):
         if not 1 <= args.port <= 65535:
             parser.error("Укажите порт от 1 до 65535.")
