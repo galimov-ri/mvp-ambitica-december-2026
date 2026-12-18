@@ -39,6 +39,9 @@ jobs:
       - run: uv run mypy apps modules tools
       - run: uv run alembic upgrade head
       - run: uv run pytest -q
+      - run: uv run pytest -q
+        env:
+          DATABASE_URL: "sqlite://"
       - run: uv run python -m tools.evaluate
       - run: uv run python -m tools.catalog --activate
       - run: |

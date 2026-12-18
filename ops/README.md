@@ -2,6 +2,51 @@
 
 Начните с [команд из корня](../README.md). В облачной сессии для локальных кэшей можно задать `UV_CACHE_DIR=$PWD/.local/uv`, `npm_config_cache=$PWD/.local/npm` и `TMPDIR=$PWD/.local` после создания .local. Локальная отладка Web доступна через `npm --prefix apps/web run dev` при запущенном API на порту 8000. После сборки FastAPI раздаёт dist, сервер нужно запустить после первой сборки.
 
+## Если запуск не удался
+
+| Симптом | Что проверить |
+|---|---|
+| PowerShell сообщает об ошибке возле `if [` или `&&` | Используйте команды из [быстрого старта](../README.md). Блок Bash ниже только для отдельного запуска PostgreSQL. |
+| uv не найден после winget | Перезапустите весь терминал или IDE, проверьте `Get-Command uv`. При отсутствии winget используйте официальный установщик uv. |
+| npm.ps1 заблокирован | tools.local использует npm.cmd напрямую. Для ручных шагов в PowerShell замените npm на npm.cmd. Менять политику безопасности не требуется. |
+| npm warn deprecated | Дождитесь окончания сборки. При ненулевом коде смотрите первую ошибку npm, доступность реестра и версию Node.js. |
+| Порт 8000 занят | Завершите предыдущий сервер в его терминале через Ctrl+C и дождитесь остановки. |
+| Docker Desktop не запущен | Для tools.local он не нужен. Если выбран Compose, откройте Docker Desktop и проверьте `docker info`. |
+| Вход не проходит | Введите WEB_TOKEN из .local/gigachat.env. Перезапустите сервер после сохранения, обновите страницу. В демо авторизация не требуется. |
+| OAuth 400 про scope | Проверьте пакет и GIGACHAT_SCOPE. Для команды подтверждён B2B. Не путайте с ключом входа WEB_TOKEN. |
+| HTTP 403 или 422 на разборе | Уточните у организаторов модель и поддержку function_call. Не публикуйте ключи, запросы и ответы. |
+| Сумма или период требуют проверки | Для известного случая выпишите сумму, год и длительность цифрами. Сообщите участнику AI синтетический пример, версию Git и этап. |
+
+### TLS
+
+При ошибке соединения проверьте интернет, часы и доступ по HTTPS к ngw.devices.sberbank.ru на порту 9443 и gigachat.devices.sberbank.ru на 443. При CERTIFICATE_VERIFY_FAILED получите доверенный PEM российского корневого сертификата через [официальный портал](https://www.gosuslugi.ru/crt) с проверкой подлинности или у администратора. Сохраните в `.local/root.pem`, задайте `GIGACHAT_CA=.local/root.pem` в .local/gigachat.env, повторите check и перезапустите gigachat. Проверка check читает PEM без проверки соединения. Не отключайте TLS и не меняйте certifi.
+
+### Когда нужна PostgreSQL
+
+SQLite предназначена для индивидуальных упражнений и тестов. Для проверки миграций, параллельных изменений и пилота используйте PostgreSQL 16. Подойдёт отдельный сервер или установленная БД. Docker Compose лишь один из способов. tools.local всегда использует свою SQLite, игнорирует DATABASE_URL и не переносит историю. Для PostgreSQL запускайте uvicorn напрямую, как ниже. Синтетический импорт меняет активный каталог, поэтому используйте только выделенную демо-БД.
+
+### PostgreSQL через Docker Compose
+
+Из корня в Bash с Python 3.12, uv, Node.js 22.12+ и Docker Compose. При первой установке задайте POSTGRES_PASSWORD через окружение. Команда ниже создаёт локальный пароль и сохраняет его в игнорируемом .env при отсутствии файла. Повторный запуск использует тот же пароль.
+
+```bash
+mkdir -p .local
+if [ ! -e .env ]; then (umask 077 && printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env); fi
+export POSTGRES_PASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)"
+export DATABASE_URL="postgresql+psycopg://ambitica:$POSTGRES_PASSWORD@127.0.0.1:55432/ambitica"
+export AMBITICA_MODE=demo AMBITICA_AI=local
+docker compose up -d --wait db
+uv sync --frozen
+uv run alembic upgrade head
+if [ ! -f .local/demo.xlsx ]; then uv run python -m tools.catalog --sample .local/demo.xlsx; fi
+uv run python -m tools.catalog --file .local/demo.xlsx --activate
+npm ci --prefix apps/web
+npm --prefix apps/web run build
+uv run uvicorn apps.api.main:app --host 127.0.0.1 --no-access-log
+```
+
+Откройте локальный порт 8000. Первый визит в учебном режиме создаёт пример NORD. Для существующей PostgreSQL 16 достаточно своего DATABASE_URL с драйвером postgresql+psycopg и команд начиная с установки зависимостей, с теми же AMBITICA_MODE и AMBITICA_AI. Демо предназначено только для синтетики. Чтобы завершить работу, нажмите Ctrl+C и выполните `docker compose stop db` для базы Compose.
+
 ## Срез площадок
 
 Оператор работает с разрешённой полной копией. Пример карты v1 даёт `uv run python -m tools.catalog --sample .local/example.xlsx`. Флаг --large добавляет 1450 площадок. Команда без --activate выполняет пробный разбор. Для повторного импорта передавайте сохранённый файл.
@@ -27,7 +72,9 @@ uv run python -m tools.catalog --restore "$PREVIOUS_SNAPSHOT" --activate
 - Встроенная книга — учебный макет. Для теста совместимого шаблона можно создать копию командой `uv run python -c "from modules.export.estimate import template; template().save('.local/template.xlsx')"` и передать её путь в ESTIMATE_TEMPLATE. Текущая карта поддерживает три открытых листа с одной строкой заголовков в каждом. Иная структура требует отдельного маппинга и ручной сверки. При несовместимости сохранённая редакция остаётся доступной.
 - Входной файл ограничен 4 МБ, текст — 12 000 символов. Максимум 20 страниц текстового PDF или 5 листов XLSX по 250 строк и 30 колонок. Перед использованием коммерческих материалов согласуйте NDA, каналы и доступы.
 
-## Диагностика GigaChat в PowerShell
+## Диагностика GigaChat в PowerShell при ручном запуске
+
+Для tools.local приоритет имеет .local/gigachat.env. Если файла нет, используются переменные процесса с B2B по умолчанию. Следующий пример относится к уже настроенному серверу с DATABASE_URL, пилотом и ключами из окружения.
 
 Успешный OAuth подтверждает выдачу токена для выбранного пакета. Запрос к модели и проверка ответа проходят отдельно. Если при проверке ключа подошёл B2B, остановите API через Ctrl+C, сохраните открытым окно с настроенными переменными и выполните в корне проекта
 

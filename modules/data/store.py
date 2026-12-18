@@ -1,12 +1,31 @@
 import os
 from uuid import uuid4
 
-from sqlalchemy import create_engine, insert, or_, select, update
-from sqlalchemy.dialects.postgresql import insert as upsert
+from sqlalchemy import create_engine, event, insert, or_, select, update
+from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.ext.compiler import compiles
 
 from modules.data.schema_v1 import active, chats, offers, revisions, snapshots, turns
 
-engine = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True, hide_parameters=True)
+
+@compiles(postgresql.JSONB, "sqlite")
+def sqlite_json(element, compiler, **kwargs):
+    return "JSON"
+
+
+def make_engine(url):
+    db = create_engine(url, pool_pre_ping=True, hide_parameters=True)
+    if db.dialect.name == "sqlite":
+
+        @event.listens_for(db, "connect")
+        def foreign_keys(connection, record):
+            connection.execute("PRAGMA foreign_keys=ON")
+
+    return db
+
+
+engine = make_engine(os.environ["DATABASE_URL"])
+upsert = sqlite.insert if engine.dialect.name == "sqlite" else postgresql.insert
 
 
 class Conflict(Exception):

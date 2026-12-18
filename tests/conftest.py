@@ -14,14 +14,19 @@ from tools.catalog import sample
 
 
 @pytest.fixture(scope="session", autouse=True)
-def isolated():
+def isolated(tmp_path_factory):
     name = "test_" + uuid4().hex
     base = store.engine
-    with base.begin() as conn:
-        conn.exec_driver_sql("CREATE SCHEMA " + name)
-    store.engine = create_engine(
-        os.environ["DATABASE_URL"], connect_args={"options": "-c search_path=" + name}
-    )
+    local = base.dialect.name == "sqlite"
+    if local:
+        target = tmp_path_factory.mktemp("db") / "test.sqlite"
+        store.engine = store.make_engine(f"sqlite:///{target.as_posix()}")
+    else:
+        with base.begin() as conn:
+            conn.exec_driver_sql("CREATE SCHEMA " + name)
+        store.engine = create_engine(
+            os.environ["DATABASE_URL"], connect_args={"options": "-c search_path=" + name}
+        )
     cfg = Config("alembic.ini")
     try:
         command.upgrade(cfg, "head")
@@ -31,8 +36,9 @@ def isolated():
     finally:
         store.engine.dispose()
         store.engine = base
-        with base.begin() as conn:
-            conn.exec_driver_sql("DROP SCHEMA " + name + " CASCADE")
+        if not local:
+            with base.begin() as conn:
+                conn.exec_driver_sql("DROP SCHEMA " + name + " CASCADE")
 
 
 @pytest.fixture(scope="session")

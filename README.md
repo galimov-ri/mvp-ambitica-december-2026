@@ -4,29 +4,77 @@
 
 В репозитории есть FastAPI, PostgreSQL, веб на основе Ambitica_Demo, бот Telegram, адаптер GigaChat, локальный разбор брифов и экспорт XLSX. Учебные данные и макет сметы позволяют пройти сценарий до получения доступов.
 
-## Запуск демо
+## Запуск на своём компьютере
 
-Из корня в Bash с Python 3.12, uv, Node.js 22.12+ и Docker Compose. При первой установке задайте POSTGRES_PASSWORD через окружение. Команда ниже создаёт локальный пароль и сохраняет его в игнорируемом .env при отсутствии файла. Повторный запуск использует тот же пароль.
+**Docker, отдельный сервер БД и ключ GigaChat для демо не нужны.** Понадобятся Git, [uv](https://docs.astral.sh/uv/getting-started/installation/) и [Node.js](https://nodejs.org/) 22.12+ с npm (рекомендуем 24 LTS). uv подберёт Python 3.12 или 3.13 и установит зависимости. При первом запуске нужен интернет. Используйте только синтетические данные.
 
-```bash
-mkdir -p .local
-if [ ! -e .env ]; then (umask 077 && printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env); fi
-export POSTGRES_PASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)"
-export DATABASE_URL="postgresql+psycopg://ambitica:$POSTGRES_PASSWORD@127.0.0.1:55432/ambitica"
-export AMBITICA_MODE=demo AMBITICA_AI=local
-docker compose up -d --wait db
-uv sync --frozen
-uv run alembic upgrade head
-if [ ! -f .local/demo.xlsx ]; then uv run python -m tools.catalog --sample .local/demo.xlsx; fi
-uv run python -m tools.catalog --file .local/demo.xlsx --activate
-npm ci --prefix apps/web
-npm --prefix apps/web run build
-uv run uvicorn apps.api.main:app --no-access-log
+### 1. Установите недостающие программы один раз
+
+Windows PowerShell, в том числе версия 5.1. Выполните только строки для отсутствующих программ.
+
+```powershell
+winget install --source winget --exact --id Git.Git
+winget install --source winget --exact --id astral-sh.uv
+winget install --source winget --exact --id OpenJS.NodeJS.LTS
 ```
 
-Откройте локальный порт 8000. Первый визит в учебном режиме создаёт пример NORD. Для существующей PostgreSQL 16 достаточно своего DATABASE_URL с драйвером postgresql+psycopg и команд начиная с установки зависимостей, с теми же AMBITICA_MODE и AMBITICA_AI. Демо предназначено только для синтетики. Чтобы завершить работу, нажмите Ctrl+C и выполните `docker compose stop db` для базы Compose.
+**Полностью закройте и откройте терминал** (включая VS Code, если работаете из него). Проверьте `git --version`, `uv --version`, `node --version`. На macOS и Linux установите те же программы по ссылкам выше и через пакетный менеджер. Дальнейшие команды общие.
 
-[Инструкция байера](docs/buyer.md) · [Каталог, ключи, тесты и пилот](ops/README.md) · [Результаты проверки](tests/results.md) · [Сценарий презентации](docs/demo.md)
+### 2. Склонируйте и запустите
+
+```text
+git clone https://github.com/galimov-ri/mvp-ambitica-december-2026.git
+cd mvp-ambitica-december-2026
+uv run --frozen -m tools.local
+```
+
+Если проект уже есть, откройте терминал в папке с `pyproject.toml`, обновитесь через `git pull --ff-only origin main` на ветке main и выполните только последнюю строку. Для закрытого репозитория нужен доступ GitHub.
+
+Дождитесь `Uvicorn running` и откройте **[127.0.0.1:8000](http://127.0.0.1:8000)**. В демо вход свободный. Пример для нового диалога
+
+> Казань, январь 2027, до 100 000 рублей, нужны статика и digital.
+
+На учебном каталоге ожидаются A1 и B1 на 100 000 ₽. Проверьте предупреждения и скачайте Excel. Здесь работает локальный разбор текста. Для проверки модели см. ниже.
+
+Остановка — **Ctrl+C**. Повторный запуск из корня — **`uv run --frozen -m tools.local`**. Оставьте терминал открытым. Установка npm и сборка автоматически повторяются при изменениях зависимостей и исходников. История хранится в `.local/ambitica.sqlite` и доступна в том же браузере. Существующая PostgreSQL и её история остаются отдельно.
+
+### 3. Включите GigaChat при необходимости
+
+Остановите демо. Один раз создайте настройки
+
+```text
+uv run --frozen -m tools.local config
+```
+
+Откройте **`.local/gigachat.env`** в редакторе (в Windows — `notepad .local\\gigachat.env`). Заполняйте справа от знака равенства, без кавычек. Сохраните в UTF-8.
+
+| Поле | Что вставить |
+|---|---|
+| GIGACHAT_CREDENTIALS | Полный ключ авторизации из сообщения организатора. Можно вставить с `Key:` или без, сохраните все символы `=` на конце. Не добавляйте `Basic`. |
+| WEB_TOKEN | Придумайте отдельный длинный пароль из латинских букв и цифр. **Именно его** введите в кабинете. |
+| GIGACHAT_SCOPE | Для проверенного учебного ключа оставьте `GIGACHAT_API_B2B`. Для другого пакета уточните scope у владельца. |
+| GIGACHAT_MODEL | Оставьте `GigaChat`, если пакет не требует другой модели. |
+| GIGACHAT_CA | Сначала оставьте пустым. При ошибке сертификата см. [проверку TLS](ops/README.md#tls). |
+
+Файл исключён из Git, но хранит ключ открытым текстом. Пользуйтесь личным компьютером, не пересылайте файл, не добавляйте его в Git и не вставляйте ключ в веб-форму. При повторе config заполненный файл сохраняется.
+
+```text
+uv run --frozen -m tools.local check
+uv run --frozen -m tools.local gigachat
+```
+
+Первая команда проверяет формат локально. После успешной проверки запустите вторую, откройте тот же адрес и введите WEB_TOKEN. После изменения настроек перезапустите сервер. При следующих запусках нужна только вторая команда. **Отправка брифов в этом режиме расходует пакет.** Проверяйте только на разрешённой синтетике.
+
+### 4. Запустите тесты
+
+| Команда из корня | Что проверяет |
+|---|---|
+| `uv run --frozen -m tools.local test` | Python на временной SQLite, имитации GigaChat и Telegram, локальная оценка, Vitest. Ключ и запущенный сервер не требуются. |
+| `uv run --frozen -m tools.local live` | Только с разрешением на расход пакета. До шести обращений к модели на трёх искусственных брифах, плюс OAuth. Сервер и браузер не требуются. |
+
+Успешный test завершается без failed. В оценке `exact_plans` — число совпавших наборов ID из трёх, `sources` — проверенные источники из всех выданных строк. Для локального примера ожидаются [3, 3] и [4, 4]. Неполное совпадение или ошибка дают ненулевой код. Для проверки полного диалога с моделью пройдите пример шага 2 в режиме gigachat.
+
+[Ошибки установки, TLS, PostgreSQL, Telegram и дополнительные тесты](ops/README.md) · [Инструкция байера](docs/buyer.md) · [Результаты проверки](tests/results.md) · [Сценарий презентации](docs/demo.md)
 
 ## С чего начать
 

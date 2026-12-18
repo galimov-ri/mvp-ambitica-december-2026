@@ -40,7 +40,9 @@ def sample(scale=False):
             ]
         )
     cities = ["Санкт-Петербург", "Москва", "Казань"]
-    for c, venues in enumerate(json.loads(Path(__file__).with_name("demo.json").read_text())):
+    for c, venues in enumerate(
+        json.loads(Path(__file__).with_name("demo.json").read_text(encoding="utf-8"))
+    ):
         for i, (name, address, fmt, price, hits, *stale) in enumerate(venues):
             prefix = ["SPB", "MSK", "KZN"][c]
             category = ["ТЦ", "БЦ", "Фитнес", "Кинотеатр"][i % 4]
