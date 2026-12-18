@@ -115,3 +115,58 @@ def test_ranking(fake, text, error):
             provider.rank(Brief(), pool)
     else:
         assert provider.rank(Brief(), pool) == ["A1"]
+
+
+def function_reply(name, arguments, content=""):
+    message = {"content": content, "function_call": {"name": name, "arguments": arguments}}
+    return 200, {"choices": [{"message": message, "finish_reason": "function_call"}]}
+
+
+@pytest.mark.parametrize("encoded", [False, True])
+def test_function_brief(fake, encoded):
+    replies, requests = fake
+    args = {"patch": {"geo": ["Казань"], "budget": 100000, "mode": "approx"}}
+    replies.append(function_reply("extract_brief", json.dumps(args) if encoded else args))
+    patch = extract().patch
+    assert patch.geo == ["Казань"] and patch.budget == 100000 and patch.mode == "approx"
+    assert len(requests) == 2
+    request = requests[1]["json"]
+    assert request["function_call"] == {"name": "extract_brief"}
+    (function,) = request["functions"]
+    assert function["name"] == "extract_brief"
+    params = function["parameters"]
+    assert params["required"] == ["patch"]
+    fields = params["properties"]["patch"]["properties"]
+    assert fields.keys() == Brief.model_fields.keys()
+    assert fields["budget"]["type"] == "number"
+    assert fields["formats"]["items"]["enum"] == ["static", "digital"]
+    assert all(key not in json.dumps(params) for key in ("$ref", "$defs", "anyOf"))
+
+
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("private-name", {"patch": {}}),
+        ("extract_brief", {"patch": {"formats": ["private-format"]}}),
+        ("extract_brief", None),
+        ("extract_brief", "private-text"),
+    ],
+)
+def test_invalid_call_never_uses_content(fake, name, args):
+    fake[0].append(function_reply(name, args, '{"patch":{}}'))
+    with pytest.raises(provider.ProviderError) as err:
+        extract()
+    assert "private" not in str(err.value)
+    assert len(fake[1]) == 2
+
+
+@pytest.mark.parametrize("candidate", ["A1", "unknown"])
+def test_function_rank(fake, candidate):
+    fake[0].append(function_reply("rank_offers", {"ids": [candidate]}))
+    pool = [{"id": "A1", "city": "Казань", "category": "", "format": "static", "terms": ""}]
+    if candidate == "A1":
+        assert provider.rank(Brief(), pool) == ["A1"]
+    else:
+        with pytest.raises(provider.ProviderError, match="непроверяемые"):
+            provider.rank(Brief(), pool)
+    assert fake[1][1]["json"]["function_call"] == {"name": "rank_offers"}
