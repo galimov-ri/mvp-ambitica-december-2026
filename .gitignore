@@ -1,0 +1,31 @@
+# Private local inputs and generated proposals
+.private/
+.local/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.xlsx
+*.xls
+*.xlsm
+*.docx
+*.pdf
+~$*
+*.sqlite*
+*.dump
+*.log
+# Local tooling
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+node_modules/
+dist/
+playwright-report/
+test-results/
+# Meeting notes and transcripts supplied as plain text
+Итоги встречи*Амбитика*.txt
+Расшифровка*Амбитика*.txt
