@@ -7,7 +7,7 @@ from decimal import Decimal
 from modules.ai import provider
 from modules.ai.brief import Brief, parse_local, similar
 from modules.data.catalog import parse_catalog
-from modules.planning.plan import make_plan
+from modules.planning.plan import make_plan, shortlist
 from tools.catalog import sample
 
 
@@ -36,11 +36,13 @@ def evaluate(live=False):
             and r["kind"] in brief.formats
             and r["facts"]["unit"] == brief.unit
         ]
-        ranks = provider.rank(brief, pool) if live else []
         if brief.question():
             continue
+        analogs = similar(brief, cases)
+        matches = shortlist(brief, pool)
+        ranks, evidence = provider.analyze(brief, matches, analogs) if live else ([], {})
         p = make_plan(
-            str(i), report["snapshot"], brief, pool, None, [], [], similar(brief, cases), ranks
+            str(i), report["snapshot"], brief, pool, None, [], [], analogs, ranks, evidence, matches
         )
         correct += int({x.id for x in p.lines} == expected)
         for x in p.lines:
@@ -57,7 +59,7 @@ def evaluate(live=False):
         json.dumps(
             {
                 "model": os.getenv("GIGACHAT_MODEL", "GigaChat") if live else "local",
-                "suite": "synthetic-v1",
+                "suite": "synthetic-v2",
                 "exact_plans": [correct, len(probes)],
                 "sources": [linked, total],
             }

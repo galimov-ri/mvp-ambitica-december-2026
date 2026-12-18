@@ -14,7 +14,7 @@ test("бриф, вопросы, источник, правка, старая с�
   await box.press("Enter");
   await expect(page.locator(".row.item")).toHaveCount(2);
   await page.getByLabel("Подробности B1").click();
-  await expect(page.getByText("Каталог!F4")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Каталог!F4")).toBeVisible();
   await page.getByText("Убрать из плана").click();
   await expect(page.locator(".row.item")).toHaveCount(1);
   await page.getByLabel("Редакция", { exact: true }).selectOption({ index: 0 });
@@ -29,6 +29,18 @@ test("бриф, вопросы, источник, правка, старая с�
   await box.fill("Добавь B1");
   await box.press("Enter");
   await expect(page.locator(".row.item")).toHaveCount(2);
+  await page.getByText("Отчёт по подбору").last().click();
+  await expect(page.locator(".report details").last()).toContainText(
+    "Каталог!F4",
+  );
+  const report = page.waitForEvent("download");
+  await page.getByText("Смета в Excel").last().click();
+  expect((await report).suggestedFilename()).toContain("v3.xlsx");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByText("Отметить заказ выполненным").click();
+  await expect(
+    page.getByText("Выполненный заказ добавлен в кейсы"),
+  ).toBeVisible();
   expect(
     await page.evaluate(() => document.body.scrollWidth <= innerWidth),
   ).toBe(true);

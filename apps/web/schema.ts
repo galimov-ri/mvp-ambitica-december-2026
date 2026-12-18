@@ -124,6 +124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/revisions/{rid}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete */
+        post: operations["complete_v1_revisions__rid__complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/revisions/{rid}/estimate.xlsx": {
         parameters: {
             query?: never;
@@ -209,6 +226,17 @@ export interface components {
             budget: string;
             /** Formats */
             formats: string[];
+            parameters?: components["schemas"]["Brief"] | null;
+            /**
+             * Categories
+             * @default []
+             */
+            categories: string[];
+            /**
+             * Offer Ids
+             * @default []
+             */
+            offer_ids: string[];
         };
         /** Chat */
         Chat: {
@@ -220,6 +248,8 @@ export interface components {
             messages: components["schemas"]["Turn"][];
             plan: components["schemas"]["Plan"] | null;
             brief: components["schemas"]["Brief"];
+            /** Completed Revision */
+            completed_revision?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -308,6 +338,16 @@ export interface components {
             summary: string;
             /** Diff */
             diff: string;
+            /**
+             * Matched Ids
+             * @default []
+             */
+            matched_ids: string[];
+            /**
+             * Ranked Ids
+             * @default []
+             */
+            ranked_ids: string[];
         };
         /** Start */
         Start: {
@@ -332,6 +372,11 @@ export interface components {
             status: "draft" | "needs_input" | "no_matches";
             /** Revision */
             revision?: string | null;
+            /**
+             * Has Estimate
+             * @default false
+             */
+            has_estimate: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -580,6 +625,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Plan"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complete_v1_revisions__rid__complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

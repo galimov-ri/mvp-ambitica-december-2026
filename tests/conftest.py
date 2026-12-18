@@ -53,3 +53,10 @@ def client(raw, monkeypatch):
     store.publish(*parse_catalog(raw))
     with TestClient(main.app) as api:
         yield api
+
+
+@pytest.fixture(autouse=True)
+def offline_http(monkeypatch):
+    # Имитации HTTP работают без внешних прокси и их необязательных транспортов.
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setenv("no_proxy", "*")

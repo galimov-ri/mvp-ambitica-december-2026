@@ -13,6 +13,7 @@ from openpyxl.utils import get_column_letter
 HEADER = ["ID", "Город", "Площадка", "Формат"]
 FIELDS = ["Регион", "Тип", "Адрес", "Единица", "Контакты", "Дата проверки", "Условия"]
 CASE_FIELDS = ["ID", "География", "Бюджет", "Форматы", "Описание", "Выборка"]
+CASE_EXTRA = ["Год", "Период", "Единица", "Количество", "Типы", "Аудитория и пожелания"]
 UNITS = ("месяц", "неделя")
 FORMATS = {
     "Экран": "digital",
@@ -59,7 +60,7 @@ def read_rows(sheet):
 def parse_catalog(raw):
     safe_archive(raw)
     book = load_workbook(BytesIO(raw), read_only=True, keep_links=False)
-    sid = sha256(b"map-v1" + raw).hexdigest()
+    sid = sha256(b"map-v2" + raw).hexdigest()
     source = read_rows(book["Каталог"])
     names = next(source, [])
     years = names[4 : -len(FIELDS)]
@@ -138,23 +139,60 @@ def parse_catalog(raw):
     cases = []
     if "Кейсы" in book.sheetnames:
         records = read_rows(book["Кейсы"])
-        if next(records, []) != CASE_FIELDS:
+        header = next(records, [])
+        if header not in (CASE_FIELDS, CASE_FIELDS + CASE_EXTRA):
             raise ValueError("Неверная карта кейсов.")
-        for n, (key, geo, budget, formats, description, split) in enumerate(records, 2):
+        keys = set()
+        for n, record in enumerate(records, 2):
+            key, geo, budget, formats, description, split, *extra = record
             if split == "контроль":
                 continue
-            if split != "поиск" or not all(
-                isinstance(x, str) and x for x in (key, geo, formats, description)
+            if (
+                split != "поиск"
+                or not all(isinstance(x, str) and x for x in (key, geo, formats, description))
+                or key in keys
+                or key.startswith("order-")
+                or len(key) > 80
             ):
-                raise ValueError(f"Кейсы, строка {n}. Проверьте поля и выборку.")
+                raise ValueError(f"Кейсы, строка {n}. Проверьте ID, поля и выборку.")
+            keys.add(key)
+            kinds = list(dict.fromkeys(formats.lower().split()))
+            locations = [x.strip() for x in geo.split(",") if x.strip()]
+            if not locations or not kinds or set(kinds) - {"static", "digital"}:
+                raise ValueError(f"Кейсы, строка {n}. Проверьте географию и форматы.")
+            amount = money(budget)
+            year, period, unit, quantity, types, details = extra or [None] * 6
+            if (
+                (year is not None and (type(year) != int or not 2000 <= year <= 2099))
+                or (unit is not None and unit not in UNITS)
+                or (quantity is not None and (type(quantity) != int or not 1 <= quantity <= 52))
+                or ((quantity is None) != (unit is None))
+                or any(x is not None and not isinstance(x, str) for x in (types, period, details))
+                or len(details or "") > 500
+            ):
+                raise ValueError(f"Кейсы, строка {n}. Проверьте параметры заказа.")
+            categories = [x.strip() for x in (types or "").split(",") if x.strip()]
             cases.append(
                 {
                     "id": key,
                     "geo": geo,
-                    "budget": money(budget),
-                    "formats": formats.split(),
+                    "locations": locations,
+                    "budget": amount,
+                    "formats": kinds,
+                    "categories": categories,
+                    "parameters": {
+                        "geo": locations,
+                        "budget": amount,
+                        "formats": kinds,
+                        "categories": categories,
+                        "year": year,
+                        "period": period or "",
+                        "quantity": quantity,
+                        "unit": unit,
+                        "details": details or "",
+                    },
                     "summary": description,
-                    "source": f"Кейсы!A{n}:E{n}",
+                    "source": f"Кейсы!A{n}:" + ("L" if extra else "E") + str(n),
                 }
             )
     book.close()

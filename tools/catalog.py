@@ -6,7 +6,7 @@ from pathlib import Path
 from openpyxl import Workbook
 
 from modules.data import store
-from modules.data.catalog import CASE_FIELDS, FIELDS, HEADER, parse_catalog
+from modules.data.catalog import CASE_EXTRA, CASE_FIELDS, FIELDS, HEADER, parse_catalog
 
 
 def sample(scale=False):
@@ -84,7 +84,7 @@ def sample(scale=False):
                     ]
                 )
     cases = wb.create_sheet("Кейсы")
-    cases.append(CASE_FIELDS)
+    cases.append(CASE_FIELDS + CASE_EXTRA)
     cases.append(
         [
             "K1",
@@ -93,6 +93,12 @@ def sample(scale=False):
             "static digital",
             "Размещение двух форматов на площадке А",
             "поиск",
+            2026,
+            "январь",
+            "месяц",
+            1,
+            "ТЦ",
+            "Семьи с детьми",
         ]
     )
     cases.append(
@@ -103,6 +109,12 @@ def sample(scale=False):
             "static digital",
             "Запуск коллекции в ТЦ и фитнес-клубах",
             "поиск",
+            2026,
+            "февраль",
+            "неделя",
+            4,
+            "ТЦ, Фитнес",
+            "Спортивная одежда",
         ]
     )
     cases.append(["K3", "Казань", 100000, "static", "Эталон", "контроль"])

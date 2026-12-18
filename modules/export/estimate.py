@@ -7,6 +7,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from modules.data.catalog import safe_archive
+from modules.planning.report import analogy, budget_mode, formats
 
 HEAD = [
     "ID",
@@ -51,8 +52,8 @@ def template():
 
 def write(ws, values, alert=False):
     n = ws.max_row + 1
-    ws.row_dimensions[n].height = max(
-        42, 16 * max(len(str(v)) // 32 + str(v).count("\n") + 1 for v in values)
+    ws.row_dimensions[n].height = min(
+        405, max(42, 16 * max(len(str(v)) // 32 + str(v).count("\n") + 1 for v in values))
     )
     for i, value in enumerate(values, 1):
         cell = ws.cell(n, i, value)
@@ -121,10 +122,21 @@ def export(plan, path=None):
         ("Без цены", plan.missing),
         ("Проверить", plan.summary),
         ("Изменения", plan.diff),
+        ("География", ", ".join(b.geo)),
+        ("Форматы", formats(b.formats)),
+        ("Типы площадок", ", ".join(b.categories) or "Без ограничения"),
+        ("Аудитория и пожелания", b.details or "Не указаны"),
+        ("Условие бюджета", budget_mode(b)),
+        ("Использовано, %", plan.percent if not plan.missing else "Неполный расчёт"),
+        ("Прогноз контактов", plan.contacts if plan.contacts is not None else "Нет полных данных"),
+        ("CPM, ₽", Decimal(plan.cpm) if plan.cpm else "Нет полных данных"),
+        ("Аналоги", "Для сравнения. Цены взяты из каталога." if plan.cases else "Совпадений нет"),
     ]:
         write(summary, [name, value])
     for case in plan.cases:
-        write(summary, [f"Аналог {case.id}", case.summary + " · " + case.source])
+        write(summary, [f"Аналог {case.id}", analogy(case)])
+    for sheet in (wb["Статика"], wb["Digital"]):
+        sheet.auto_filter.ref = sheet.dimensions
     wb.active = 2
     buf = BytesIO()
     wb.save(buf)

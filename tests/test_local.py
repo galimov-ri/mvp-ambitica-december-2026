@@ -62,3 +62,39 @@ def test_test_mode_ignores_credentials(monkeypatch):
         [sys.executable, "-m", "tools.evaluate"],
         True,
     ]
+
+
+def test_prompt_retries_empty_settings_without_saving(config, monkeypatch, capsys):
+    before = config.read_bytes()
+    answers = iter(["bad!", "Basic YWJjZA==", "", "YWJjZA==", "only-web"])
+    monkeypatch.setattr(local.getpass, "getpass", lambda prompt: next(answers))
+    values = local.settings(interactive=True)
+    local.web_password(values, interactive=True)
+    assert values["WEB_TOKEN"] == "only-web"
+    assert values["GIGACHAT_CREDENTIALS"] == "YWJjZA=="
+    assert config.read_bytes() == before
+    output = capsys.readouterr().out
+    assert "YWJjZA" not in output and "only-web" not in output
+
+
+def test_prompt_keep_or_bypass(config, monkeypatch):
+    config.write_text("GIGACHAT_CREDENTIALS=YWJjZA==\nWEB_TOKEN=test-only")
+    monkeypatch.setattr(local.getpass, "getpass", lambda prompt: "")
+    assert local.settings(True)["GIGACHAT_CREDENTIALS"] == "YWJjZA=="
+    config.write_text("malformed")
+    monkeypatch.setattr(local.getpass, "getpass", lambda prompt: '"Key: YWJjZA=="')
+    assert local.settings(True, True)["GIGACHAT_CREDENTIALS"] == "YWJjZA=="
+
+
+def test_cancel_hidden(monkeypatch):
+    def cancel(prompt):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(local.getpass, "getpass", cancel)
+    with pytest.raises(SystemExit, match="отменён"):
+        local.hidden("Тест")
+
+
+def test_unpadded_authorization_key():
+    assert local.credential('Key: "YWJjOmQ"') == "YWJjOmQ="
+    assert not local.credential("Basic secret")

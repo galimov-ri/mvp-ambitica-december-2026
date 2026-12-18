@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel
 
-from modules.ai.brief import Brief
+from modules.ai.brief import Brief, keywords
 
 
 class Line(BaseModel):
@@ -30,6 +30,9 @@ class Case(BaseModel):
     source: str
     budget: str
     formats: list[str]
+    parameters: Brief | None = None
+    categories: list[str] = []
+    offer_ids: list[str] = []
 
 
 class Plan(BaseModel):
@@ -49,9 +52,46 @@ class Plan(BaseModel):
     missing: int
     summary: str
     diff: str
+    matched_ids: list[str] = []
+    ranked_ids: list[str] = []
 
 
-def line(f, b):
+def shortlist(brief, pool, excluded=()):
+    """Учитываем весь срез до ограничения окна модели. Стабильный порядок при равенстве."""
+    preferences = keywords(brief.details)
+    priced, unknown = [], []
+    has_rate = False
+    for f in pool:
+        if f["id"] in excluded:
+            continue
+        price = f["rates"].get(str(brief.year), {}).get("price")
+        if price is None:
+            unknown.append(f)
+            continue
+        has_rate = True
+        cost = Decimal(price) * brief.quantity
+        if brief.mode == "approx" or cost <= brief.budget:
+            priced.append(f)
+
+    def preference(f):
+        terms = " ".join(f[k] for k in ("category", "name", "format", "terms"))
+        price = f["rates"].get(str(brief.year), {}).get("price")
+        excess = max(0, Decimal(price or "0") * brief.quantity - brief.budget)
+        return excess, -len(preferences & keywords(terms))
+
+    # Пустой результат при превышении лимита оставляет альтернативы доступными вручную.
+    ranked = sorted(priced if has_rate else unknown, key=preference)
+    first, rest = {}, []
+    for f in ranked:
+        pair = f["city"], f["kind"]
+        if pair not in first:
+            first[pair] = f
+        else:
+            rest.append(f)
+    return [*first.values(), *rest]
+
+
+def line(f, b, explanation=""):
     rate = f["rates"].get(str(b.year))
     price = rate["price"] if rate else None
     warnings = []
@@ -62,6 +102,17 @@ def line(f, b):
     elif int(f["verified"][:4]) < b.year - 1:
         warnings.append("Данные могут устареть")
     source = "Каталог!" + (rate["cell"] if rate else f"A{f['row']} (нет столбца за {b.year})")
+    cost = Decimal(price) * b.quantity if price else None
+    if cost and b.mode != "approx" and cost > b.budget:
+        warnings.append(f"Выше лимита на {cost - b.budget} ₽")
+    reason = f"{f['city']} · {f['category']} · {f['format']}. "
+    if cost:
+        share = round(cost * 100 / b.budget, 1)
+        reason += f"{b.quantity} × {price} ₽ за {b.unit}, {share}% бюджета."
+    else:
+        reason += f"Уточнить тариф за {b.unit}."
+    if explanation:
+        reason += " " + explanation
     common = {
         k: f[k]
         for k in (
@@ -79,16 +130,44 @@ def line(f, b):
     return Line(
         **common,
         price=price,
-        cost=str(Decimal(price) * b.quantity) if price else None,
+        cost=str(cost) if cost else None,
         contacts=f["contacts"] * b.quantity if f["contacts"] is not None else None,
         warnings=warnings,
         source=source,
-        reason=f"{f['city']} · {f['category']} · {f['format']}. Совпадают география, формат и единица тарифа.",
+        reason=reason,
     )
 
 
-def make_plan(rid, sid, b, pool, previous, add, remove, cases, ranking):
-    index = {key: i for i, key in enumerate(ranking)}
+def cover_formats(rows, allowed, budget):
+    """Ищем пару по приоритету модели за линейное время, без перебора всех сочетаний."""
+    minimum = {}
+    for key, x in rows.items():
+        if key in allowed and x.cost:
+            cost = Decimal(x.cost)
+            minimum[x.kind] = min(cost, minimum.get(x.kind, cost))
+    if len(minimum) == 2 and sum(minimum.values()) <= budget:
+        for key, x in rows.items():
+            other = "static" if x.kind == "digital" else "digital"
+            if key not in allowed or not x.cost or Decimal(x.cost) + minimum[other] > budget:
+                continue
+            left = budget - Decimal(x.cost)
+            mate = next(
+                k
+                for k, y in rows.items()
+                if k in allowed and y.kind == other and y.cost and Decimal(y.cost) <= left
+            )
+            return [key, mate] + [k for k in rows if k not in (key, mate)]
+    return list(rows)
+
+
+def make_plan(
+    rid, sid, b, pool, previous, add, remove, cases, ranking, explanations=None, matches=None
+):
+    if matches is None:
+        matches = shortlist(b, pool, previous["excluded"] if previous else [])
+    matched_ids = [x["id"] for x in matches]
+    index = {key: i for i, key in enumerate(dict.fromkeys(ranking + matched_ids))}
+    explanations = explanations or {}
     ordered = sorted(
         pool,
         key=lambda f: (
@@ -96,26 +175,32 @@ def make_plan(rid, sid, b, pool, previous, add, remove, cases, ranking):
             index.get(f["id"], len(index)),
         ),
     )
-    # Give each geography and format an opportunity before filling the remaining slots.
+    # Первый круг даёт шанс каждому сочетанию города и формата.
     first = {}
     for f in ordered:
         first.setdefault((f["city"], f["kind"]), f)
-    rows = {f["id"]: line(f, b) for f in [*first.values(), *ordered]}
+    rows = {f["id"]: line(f, b, explanations.get(f["id"], "")) for f in [*first.values(), *ordered]}
     old = [x["id"] for x in previous["lines"]] if previous else []
     excluded = (set(previous["excluded"] if previous else []) | set(remove)) - set(add)
     manual = bool(add or remove)
     if manual and (set(add) - rows.keys() or set(remove) - set(old) or set(add) & set(remove)):
         raise ValueError("Проверьте ID и совместимость позиции с брифом.")
+    if manual and previous and previous["brief"] == b.model_dump(mode="json"):
+        for x in previous["lines"] + previous["alternatives"]:
+            if x["id"] in rows:
+                rows[x["id"]].reason = x["reason"]
     targets = list(dict.fromkeys(old + add)) if manual else list(rows)
     selected = {}
     total = Decimal("0.00")
     rejected = []
-    priced = any(x.price and x.id not in excluded for x in rows.values())
+    allowed = set(matched_ids)
+    if not manual and b.mode != "approx" and len(set(b.formats)) == 2:
+        targets = cover_formats(rows, allowed, b.budget)
     for key in targets:
         if key in excluded or key not in rows:
             continue
         x = rows[key]
-        if not manual and (len(selected) >= 6 or (priced and not x.cost)):
+        if not manual and (len(selected) >= 6 or key not in allowed):
             continue
         cost = Decimal(x.cost or "0")
         above = total + cost > b.budget
@@ -182,4 +267,6 @@ def make_plan(rid, sid, b, pool, previous, add, remove, cases, ranking):
         summary="\n".join(warnings),
         diff=diff or "Состав сохранён",
         cases=cases,
+        matched_ids=matched_ids,
+        ranked_ids=ranking,
     )

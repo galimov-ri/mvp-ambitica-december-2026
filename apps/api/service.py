@@ -9,7 +9,8 @@ from pydantic import BaseModel, Field, ValidationError
 from modules.ai import provider
 from modules.ai.brief import Brief, parse_local, similar
 from modules.data import store
-from modules.planning.plan import Plan, make_plan
+from modules.planning.plan import Plan, make_plan, shortlist
+from modules.planning.report import report
 
 
 class Start(BaseModel):
@@ -30,6 +31,7 @@ class Turn(BaseModel):
     answer: str
     status: Literal["draft", "needs_input", "no_matches"]
     revision: str | None = None
+    has_estimate: bool = False
 
 
 class Chat(BaseModel):
@@ -38,6 +40,7 @@ class Chat(BaseModel):
     messages: list[Turn]
     plan: Plan | None
     brief: Brief
+    completed_revision: str | None = None
 
 
 def detail(owner, cid):
@@ -46,6 +49,7 @@ def detail(owner, cid):
     return Chat(
         id=cid,
         title=row.title,
+        completed_revision=store.completed_revision(owner, cid),
         messages=[x.result for x in log],
         brief=Brief(**row.state.get("brief", {})),
         plan=store.revision(owner, rid) if rid else None,
@@ -100,10 +104,17 @@ def process(owner, cid, msg):
     b = Brief(**state.get("brief", {}))
     text = msg.text.strip()
     add, remove = msg.add, msg.remove
+    clarification = ""
     live = os.getenv("AMBITICA_AI", "local") == "gigachat"
 
     def finish(answer, status="needs_input", plan=None):
-        result = Turn(text=text, answer=answer, status=status, revision=plan.id if plan else None)
+        result = Turn(
+            text=text,
+            answer=answer,
+            status=status,
+            revision=plan.id if plan else None,
+            has_estimate=bool(plan and plan.lines),
+        )
         return store.save(
             row,
             msg.request_id,
@@ -125,13 +136,18 @@ def process(owner, cid, msg):
             raise ValueError("Введите текст запроса.")
         if live:
             intent = provider.extract(
-                text, b, [{"id": x["id"], "name": x["name"]} for x in current]
+                text,
+                b,
+                [{"id": x["id"], "name": x["name"]} for x in current],
+                snap.report["categories"],
             )
-            if intent.question:
-                return finish(intent.question)
+            clarification = intent.question
             patch = intent.patch.model_dump(exclude_unset=True, exclude_none=True)
+            patch = {k: v for k, v in patch.items() if v not in ([], "", "unknown")}
             add, remove = intent.add, intent.remove
             explicit = parse_local(text, snap.report)
+            if b.budget and "budget" not in explicit:
+                patch.pop("mode", None)
             for field in ("budget", "year", "quantity"):
                 value = patch.get(field)
                 if field in explicit:
@@ -142,9 +158,24 @@ def process(owner, cid, msg):
                     patch[field] = explicit[field]
                 elif value is not None and Decimal(value) != getattr(b, field):
                     return finish("Напишите бюджет в рублях, длительность и год цифрами.")
-            for field in ("geo", "unit", "mode", "period"):
+            # Локальная проверка не заменяет понимание пожеланий моделью.
+            for field in ("geo", "unit", "mode", "period", "formats", "categories"):
                 if field in explicit:
                     patch[field] = explicit[field]
+            if patch.get("categories") and set(patch["categories"]) - set(
+                snap.report["categories"]
+            ):
+                return finish(
+                    "Уточните тип площадки. В каталоге есть "
+                    + ", ".join(snap.report["categories"])
+                    + "."
+                )
+            if (add or remove) and any(getattr(b, k) != v for k, v in patch.items()):
+                return finish(
+                    "Сначала измените параметры брифа, затем укажите правку состава по ID."
+                )
+            if clarification and (base or add or remove):
+                return finish(clarification)
             if (add or remove) and (
                 not base
                 or any(
@@ -170,7 +201,7 @@ def process(owner, cid, msg):
             b = Brief.model_validate({**b.model_dump(), **patch})
         except ValidationError:
             raise ValueError("Проверьте период и сумму бюджета.") from None
-    if question := b.question():
+    if question := b.question() or clarification:
         state["brief"] = b.model_dump(mode="json")
         return finish(question)
     pool = candidates(snap.id, b)
@@ -183,21 +214,22 @@ def process(owner, cid, msg):
         )
     if live and (set(add) - {x["id"] for x in pool} or set(remove) - {x["id"] for x in current}):
         return finish("Позиция не найдена в текущей подборке. Проверьте ID.")
-    ranking = provider.rank(b, pool) if live and not (add or remove) else []
+    manual = bool(add or remove)
+    excluded = set(previous["excluded"] if previous else [])
+    matches = shortlist(b, pool, (excluded | set(remove)) - set(add))
+    if manual and previous:
+        cases = previous["cases"]
+        ranking = previous.get("ranked_ids", [])
+        explanations = {}
+    else:
+        cases = similar(
+            b,
+            snap.cases + store.completed_cases(owner, cid),
+            {x["city"]: x["region"] for x in pool},
+        )
+        ranking, explanations = provider.analyze(b, matches, cases) if live else ([], {})
     plan = make_plan(
-        store.uid(), snap.id, b, pool, previous, add, remove, similar(b, snap.cases), ranking
+        store.uid(), snap.id, b, pool, previous, add, remove, cases, ranking, explanations, matches
     )
     state.update(brief=b.model_dump(mode="json"), revision=plan.id, snapshot=snap.id)
-    amount = f"{Decimal(plan.total):,.2f}".replace(",", " ").replace(".", ",").removesuffix(",00")
-    answer = (
-        f"Собрал черновик на {amount} ₽."
-        if not base
-        else f"Редакция {plan.number} · {amount} ₽\n{plan.diff}"
-    )
-    if plan.missing and plan.missing == len(plan.lines):
-        answer = f"Редакция {plan.number}. Уточните цены всех позиций для расчёта бюджета."
-    elif plan.missing:
-        answer += " Сумма учитывает только известные цены."
-    if not plan.lines:
-        answer = "В плане нет выбранных позиций. Проверьте бюджет и доступные варианты."
-    return finish(answer, "draft", plan)
+    return finish(report(plan), "draft", plan)

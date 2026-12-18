@@ -128,3 +128,24 @@
     font-size: 13px;
   }
 }
+.report {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.report summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--violet);
+  margin-bottom: 4px;
+}
+.report .link {
+  text-align: left;
+  justify-self: start;
+  white-space: normal;
+}
+.report > span {
+  color: #17634a;
+  font-size: 13px;
+}

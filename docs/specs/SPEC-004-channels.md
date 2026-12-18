@@ -14,3 +14,9 @@
 ## Проверка реализации
 
 AC1 и AC5 реализованы в apps/web, apps/api и проверены Board.test.tsx, buyer.e2e.ts и test_documents. AC2 — apps/telegram/bot.py и test_telegram. AC3 — modules/export/estimate.py и test_old_export_and_injection. AC4 — pyproject.toml, uv.lock, alembic.ini, compose.yaml, apps/web/package*.json и .github/workflows/checks.yml. Проверены локальная установка и сборка. Приёмка на сервере заказчика открыта. [Команды](../../ops/README.md) · [Результаты](../../tests/results.md)
+
+## AC6 · Два представления результата
+
+Для каждой непустой редакции Web даёт файл вместе с отчётом, Telegram автоматически отправляет его и допускает повтор. При уточнении нет файла. Риски, условия, источники, требования и расчёт в редактируемом XLSX соответствуют сохранённому отчёту. Старая редакция доступна после изменений. Область — docs/buyer.md, modules/export/estimate.py, apps/web/{main.tsx,client.ts,schema.ts,style.css,buyer.e2e.ts}, apps/telegram/bot.py, tests/{test_pipeline,test_mvp}.py. Проверить pytest и сборкой Web.
+
+AC6 — test_telegram, test_telegram_retry_without_regeneration, проверка книги и оба браузерных прогона прошли. Источник типов apps/web/schema.ts — app.openapi(), команда `npm --prefix apps/web run types` после генерации .local/openapi.json. [Протокол и ограничения](../../tests/results.md)

@@ -234,9 +234,12 @@ def test_telegram(client, monkeypatch):
         ) as api:
             await handle(m, 10, api)
             assert "Уточните" in m.answer.call_args.args[0]
+            m.answer_document.assert_not_awaited()
             m.text = "январь 2027, оба формата"
             await handle(m, 11, api)
             assert "100000.00" in m.answer.call_args.args[0]
+            m.answer_document.assert_awaited_once()
+            assert m.answer_document.call_args.args[0].filename == "Ambitica-v1.xlsx"
             m.text = "Убери B1"
             await handle(m, 12, api)
             assert "60000.00" in m.answer.call_args.args[0]
@@ -247,6 +250,11 @@ def test_telegram(client, monkeypatch):
                 await handle(m, 20 + i, api)
             wb = load_workbook(BytesIO(m.answer_document.call_args.args[0].data))
             assert wb["Сводка"]["B6"].value == 100000
+            m.text = "/complete"
+            await handle(m, 30, api)
+            m.text = "/done_" + m.answer.call_args.args[0].split("/done_")[1]
+            await handle(m, 31, api)
+            assert "добавлен в кейсы" in m.answer.call_args.args[0]
             m.chat.type = "group"
             m.answer.reset_mock()
             await receive(m, SimpleNamespace(update_id=30))

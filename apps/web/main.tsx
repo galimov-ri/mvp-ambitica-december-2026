@@ -220,7 +220,7 @@ function App() {
               initialize();
             }}
           >
-            Ключ доступа
+            Пароль Web из терминала или WEB_TOKEN
             <input
               type="password"
               value={key}
@@ -404,7 +404,60 @@ function App() {
                       <div className="orb" />
                       Ассистент
                     </div>
-                    {m.answer}
+                    {m.has_estimate && m.revision ? (
+                      <div className="report">
+                        <b>{m.answer.split("\n")[0]}</b>
+                        <details>
+                          <summary>Отчёт по подбору</summary>
+                          {m.answer.slice(m.answer.indexOf("\n")).trim()}
+                        </details>
+                        <button
+                          className="link"
+                          disabled={busy}
+                          onClick={() =>
+                            run(() =>
+                              download({
+                                id: m.revision!,
+                                number:
+                                  versions.findIndex(
+                                    (v) => v.revision === m.revision,
+                                  ) + 1,
+                              }),
+                            )
+                          }
+                        >
+                          <Download size={16} /> Смета в Excel
+                        </button>
+                        {p?.id === m.revision &&
+                          !old &&
+                          (chat.completed_revision === p.id ? (
+                            <span>Выполненный заказ добавлен в кейсы</span>
+                          ) : (
+                            <button
+                              className="link"
+                              disabled={busy}
+                              onClick={() => {
+                                if (
+                                  window.confirm(
+                                    "Заказ выполнен? Сохранить параметры и состав этой редакции как пример для будущих подборов? Предыдущий кейс этого диалога будет заменён.",
+                                  )
+                                )
+                                  run(async () => {
+                                    await request(
+                                      "revisions/" + p.id + "/complete",
+                                      {},
+                                    );
+                                    await load(chat.id);
+                                  });
+                              }}
+                            >
+                              Отметить заказ выполненным
+                            </button>
+                          ))}
+                      </div>
+                    ) : (
+                      m.answer
+                    )}
                   </div>
                 </div>
               ))}
@@ -690,6 +743,16 @@ function App() {
                   <b>
                     {c.id} · {c.geo} · {money(c.budget)}
                   </b>
+                  <p>
+                    {[
+                      c.formats.join(" / "),
+                      c.parameters?.period,
+                      c.parameters?.year,
+                      ...c.categories,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
                   <p>{c.summary}</p>
                   {c.source}
                 </div>

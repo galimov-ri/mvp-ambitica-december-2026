@@ -126,6 +126,11 @@ def revision(rid: str, owner: Owner) -> Plan:
     return store.revision(owner, rid)
 
 
+@app.post("/v1/revisions/{rid}/complete")
+def complete(rid: str, owner: Owner) -> dict[str, str]:
+    return {"case_id": store.complete(owner, rid)}
+
+
 @app.get("/v1/revisions/{rid}/estimate.xlsx")
 def estimate(rid: str, owner: Owner):
     plan = Plan.model_validate(store.revision(owner, rid))

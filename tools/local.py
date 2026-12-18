@@ -3,12 +3,15 @@
 import argparse
 import base64
 import binascii
+import getpass
 import hashlib
 import os
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 LOCAL = Path(".local")
@@ -42,10 +45,41 @@ def configure():
     print("Откройте .local/gigachat.env в редакторе. Заполните GIGACHAT_CREDENTIALS и WEB_TOKEN.")
 
 
-def settings():
+def hidden(prompt):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt).strip()
+        except (getpass.GetPassWarning, EOFError, KeyboardInterrupt):
+            raise SystemExit(
+                "Ввод отменён. Для скрытого ввода откройте терминал PowerShell."
+            ) from None
+
+
+def credential(raw):
+    key = raw.strip().strip("\"'")
+    for prefix in ("key:", "basic "):
+        if key.lower().startswith(prefix):
+            key = key[len(prefix) :].strip().strip("\"'")
+    try:
+        if key and base64.b64decode(key, validate=True):
+            return key
+    except (ValueError, binascii.Error):
+        # Некоторые редакторы обрезают завершающие знаки "=" при копировании.
+        padded = key + "=" * (-len(key) % 4)
+        try:
+            identifier, separator, secret = base64.b64decode(padded, validate=True).partition(b":")
+            if identifier and separator and secret:
+                return padded
+        except (ValueError, binascii.Error):
+            pass
+    return ""
+
+
+def settings(interactive=False, fresh=False):
     path = local("gigachat.env")
     values = {}
-    if path.is_file():
+    if path.is_file() and not fresh:
         try:
             lines = path.read_text(encoding="utf-8-sig").splitlines()
         except UnicodeError:
@@ -60,14 +94,21 @@ def settings():
     else:
         values = {key: os.getenv(key, "").strip() for key in FIELDS}
 
-    key = values.get("GIGACHAT_CREDENTIALS", "").removeprefix("Key:").strip()
-    try:
-        if not key or not base64.b64decode(key, validate=True):
-            raise ValueError
-    except (ValueError, binascii.Error):
-        raise SystemExit(
-            "Задайте полный GIGACHAT_CREDENTIALS без кавычек. См. tools.local config."
-        ) from None
+    key = "" if fresh else credential(values.get("GIGACHAT_CREDENTIALS", ""))
+    if interactive:
+        while True:
+            hint = " (Enter — использовать настроенный)" if key else ""
+            raw = hidden(f"Вставьте ключ авторизации GigaChat{hint}, ввод скрыт: ")
+            if not raw and key:
+                break
+            if token := credential(raw):
+                key = token
+                break
+            print(
+                "Нужен полный ключ авторизации из проекта GigaChat, включая знаки = в конце, если они есть. Ctrl+C — выход."
+            )
+    if not key:
+        raise SystemExit("Задайте GIGACHAT_CREDENTIALS или запустите gigachat в терминале.")
     values["GIGACHAT_CREDENTIALS"] = key
     values["GIGACHAT_SCOPE"] = values.get("GIGACHAT_SCOPE") or "GIGACHAT_API_B2B"
     if values["GIGACHAT_SCOPE"] not in {
@@ -87,15 +128,20 @@ def settings():
     return values
 
 
-def web_password(values):
+def web_password(values, interactive=False):
     token = values.get("WEB_TOKEN", "")
-    if (
+    while (
         not token
         or not token.isascii()
         or not token.isprintable()
         or token == values["GIGACHAT_CREDENTIALS"]
     ):
-        raise SystemExit("Задайте отдельный WEB_TOKEN из латинских символов и цифр.")
+        if not interactive:
+            raise SystemExit("Задайте отдельный WEB_TOKEN из латинских символов и цифр.")
+        token = hidden(
+            "Придумайте отдельный пароль для входа в Web (латиница и цифры), ввод скрыт: "
+        )
+        values["WEB_TOKEN"] = token
 
 
 def prepare_web(test):
@@ -157,7 +203,26 @@ def main():
         default="demo",
         choices=["demo", "config", "check", "gigachat", "test", "live"],
     )
-    mode = parser.parse_args().mode
+    parser.add_argument(
+        "--prompt", action="store_true", help="Ввести ключ и пароль заново без файла настроек"
+    )
+    parser.add_argument("--port", type=int, default=8000, help="Локальный порт сервера")
+    args = parser.parse_args()
+    mode = args.mode
+    if args.prompt and mode != "gigachat":
+        parser.error("--prompt доступен в режиме gigachat")
+    if mode in ("demo", "gigachat"):
+        if not 1 <= args.port <= 65535:
+            parser.error("Укажите порт от 1 до 65535.")
+        try:
+            with socket.socket() as sock:
+                if os.name != "nt":
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind(("127.0.0.1", args.port))
+        except OSError:
+            raise SystemExit(
+                f"Порт {args.port} недоступен. Остановите прежний сервер (Ctrl+C) или добавьте --port {args.port + 1 if args.port < 65535 else 8001}."
+            ) from None
     if Path.cwd() != Path(__file__).resolve().parents[1]:
         raise SystemExit("Запустите команду из корня проекта.")
     db = local("ambitica.sqlite")
@@ -166,9 +231,14 @@ def main():
     if mode == "config":
         configure()
         return
-    values = settings() if mode in ("check", "gigachat", "live") else {}
+    interactive = mode == "gigachat" and sys.stdin.isatty()
+    if args.prompt and not interactive:
+        raise SystemExit("Для --prompt откройте интерактивный терминал.")
+    values = settings(interactive, args.prompt) if mode in ("check", "gigachat", "live") else {}
+    if args.prompt:
+        values.pop("WEB_TOKEN", None)
     if mode in ("check", "gigachat"):
-        web_password(values)
+        web_password(values, interactive)
     if mode == "check":
         print("Формат настроек корректен. Доступ к API не проверялся.")
         return
@@ -202,7 +272,8 @@ def main():
         print("Локальное демо без пароля и без вызовов GigaChat.")
     import uvicorn
 
-    uvicorn.run("apps.api.main:app", host="127.0.0.1", port=8000, access_log=False)
+    print(f"Откройте http://127.0.0.1:{args.port} в браузере. Остановка — Ctrl+C.")
+    uvicorn.run("apps.api.main:app", host="127.0.0.1", port=args.port, access_log=False)
 
 
 if __name__ == "__main__":

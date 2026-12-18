@@ -44,7 +44,7 @@ export async function request<T>(path: string, body?: unknown): Promise<T> {
     );
   return path.endsWith(".xlsx") ? (resp.blob() as Promise<T>) : resp.json();
 }
-export async function download(plan: Plan) {
+export async function download(plan: Pick<Plan, "id" | "number">) {
   const file = await request<Blob>("revisions/" + plan.id + "/estimate.xlsx");
   const anchor = document.createElement("a");
   anchor.href = URL.createObjectURL(file);

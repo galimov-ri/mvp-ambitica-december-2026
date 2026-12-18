@@ -63,6 +63,8 @@ def parse_local(text, report):
         amount = re.search(
             r"(?:бюджет\w*|лимит|до)\s*[:=]?\s*(?:до\s*)?(\d+(?:[ ]\d{3})*(?:[.,]\d{1,2})?)()", s
         )
+    if not amount and re.fullmatch(r"\d[\d ]{4,}(?:[.,]\d{1,2})?", s):
+        amount = re.fullmatch(r"([\d ]+(?:[.,]\d{1,2})?)()", s)
     if amount:
         unit = amount[2]
         scale = (
@@ -73,11 +75,15 @@ def parse_local(text, report):
             mode="approx" if re.search("около|примерно|ориентир|порядка|~", s) else "hard",
         )
     year = re.search(r"\b(20\d\d)\b", s)
-    if year:
+    if year and not (amount and amount.start(1) <= year.start() < amount.end(1)):
         patch["year"] = int(year[1])
-    month = re.search(
-        r"\b(?:январ|феврал|март|апрел|ма[йея]|июн|июл|август|сентябр|октябр|ноябр|декабр)\w*", s
+    months = list(
+        re.finditer(
+            r"\b(?:январ|феврал|март|апрел|ма[йея]|июн|июл|август|сентябр|октябр|ноябр|декабр)\w*",
+            s,
+        )
     )
+    month = months[0] if months else None
     duration = re.search(r"\b(\d+|один|одна|две|два|три|четыре)\s*(нед\w*|мес\w*)", s)
     if duration:
         qty = (
@@ -91,6 +97,34 @@ def parse_local(text, report):
         )
     elif re.search(r"\bнедел[яюи]\b", s):
         patch.update(quantity=1, unit="неделя", period="1 неделя")
+    elif len(months) > 1:
+        roots = [
+            "январ",
+            "феврал",
+            "март",
+            "апрел",
+            "ма",
+            "июн",
+            "июл",
+            "август",
+            "сентябр",
+            "октябр",
+            "ноябр",
+            "декабр",
+        ]
+        indices = [next(i for i, root in enumerate(roots) if m[0].startswith(root)) for m in months]
+        separator = s[months[0].end() : months[1].start()].strip()
+        if len(months) == 2 and separator in {"-", "–", "—", "по", "до"}:
+            if indices[1] >= indices[0]:
+                patch.update(
+                    quantity=indices[1] - indices[0] + 1,
+                    unit="месяц",
+                    period=months[0][0] + " — " + months[1][0],
+                )
+        else:
+            patch.update(
+                quantity=len(set(indices)), unit="месяц", period=", ".join(m[0] for m in months)
+            )
     elif month or re.search(r"\bмесяц\b", s):
         patch.update(quantity=1, unit="месяц", period=month[0] if month else "1 месяц")
     kinds = []
@@ -100,6 +134,10 @@ def parse_local(text, report):
         kinds.append("digital")
     if re.search(r"(все|оба|любые) формат|\bоба\b", s):
         kinds = ["static", "digital"]
+    if re.search(r"без\s+(?:стати[кч]|постер|лайтбокс)", s):
+        kinds = ["digital"]
+    elif re.search(r"без\s+(?:digital|экран|диджит|цифров)", s):
+        kinds = ["static"]
     if kinds:
         patch["formats"] = kinds
     categories = [
@@ -116,10 +154,23 @@ def parse_local(text, report):
     return patch
 
 
-def similar(brief, cases):
+def keywords(text):
+    return {
+        word
+        for word in re.findall(r"[а-яёa-z]{4,}", text.casefold())
+        if word not in {"только", "нужны", "аудитория", "бюджет", "рублей", "форматы"}
+    }
+
+
+def similar(brief, cases, regions=None):
+    """Фильтр по фактам заказа. Дополнительные поля уточняют порядок аналогов."""
     matches = []
+    geo = set(brief.geo)
     for case in cases:
-        if case["geo"] not in brief.geo and "Россия" not in brief.geo:
+        places = set(case.get("locations") or [case["geo"]])
+        if regions:
+            places.update(regions.get(x, "") for x in tuple(places))
+        if not places.intersection(geo) and "Россия" not in geo:
             continue
         common = set(brief.formats).intersection(case["formats"])
         if not common:
@@ -127,6 +178,14 @@ def similar(brief, cases):
         delta = abs(Decimal(case["budget"]) - brief.budget) / brief.budget
         if delta > Decimal("0.5"):
             continue
-        overlap = len(set(brief.details.lower().split()) & set(case["summary"].lower().split()))
-        matches.append((delta, -len(common), -overlap, case))
-    return [x[-1] for x in sorted(matches, key=lambda x: x[:3])[:3]]
+        params = case.get("parameters", {})
+        types = set(case.get("categories", []))
+        if types and brief.categories and not types.intersection(brief.categories):
+            continue
+        duration = params.get("unit") == brief.unit and params.get("quantity") == brief.quantity
+        overlap = keywords(brief.details) & keywords(
+            case["summary"] + " " + params.get("details", "")
+        )
+        score = (-len(common), delta, -int(duration), -len(overlap), case["id"])
+        matches.append((score, case))
+    return [case for _, case in sorted(matches, key=lambda x: x[0])[:3]]

@@ -6,6 +6,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.compiler import compiles
 
 from modules.data.schema_v1 import active, chats, offers, revisions, snapshots, turns
+from modules.data.schema_v2 import completed
 
 
 @compiles(postgresql.JSONB, "sqlite")
@@ -24,6 +25,11 @@ def make_engine(url):
     return db
 
 
+if not os.getenv("DATABASE_URL"):
+    raise RuntimeError(
+        "Для локального запуска выполните uv run --frozen -m tools.local gigachat "
+        "или uv run --frozen -m tools.local для демо. Для сервера задайте DATABASE_URL."
+    )
 engine = make_engine(os.environ["DATABASE_URL"])
 upsert = sqlite.insert if engine.dialect.name == "sqlite" else postgresql.insert
 
@@ -168,3 +174,73 @@ def save(row, request, digest, state, result, plan):
             )
         )
     return result
+
+
+def complete(owner, rid):
+    """Фиксируем одну выполненную редакцию на диалог, синхронно с правками."""
+    with engine.begin() as conn:
+        cid = conn.scalar(
+            select(revisions.c.chat)
+            .join(chats)
+            .where(chats.c.owner == owner, revisions.c.id == rid)
+        )
+        if not cid:
+            raise Missing("Редакция недоступна.")
+        # Получаем блокировку записи и на SQLite, где FOR UPDATE не поддержан.
+        state = conn.scalar(
+            update(chats)
+            .where(chats.c.id == cid, chats.c.owner == owner)
+            .values(version=chats.c.version)
+            .returning(chats.c.state)
+        )
+        if state.get("revision") != rid:
+            raise Conflict()
+        plan = conn.scalar(select(revisions.c.plan).where(revisions.c.id == rid))
+        lines = plan["lines"]
+        if not lines:
+            raise ValueError("Пустую смету нельзя отметить выполненной.")
+        brief = plan["brief"]
+        cities = sorted({x["city"] for x in lines})
+        kinds = sorted({x["kind"] for x in lines})
+        data = {
+            "id": "order-" + rid,
+            "source": f"Выполненный заказ · редакция {plan['number']} · {rid}",
+            "geo": ", ".join(cities),
+            "locations": cities,
+            "budget": brief["budget"],
+            "formats": kinds,
+            "parameters": brief,
+            "categories": sorted({x["category"] for x in lines}),
+            "offer_ids": [x["id"] for x in lines],
+            "summary": "Выполнено размещение · "
+            + ", ".join(dict.fromkeys(x["format"] for x in lines)),
+        }
+        conn.execute(
+            upsert(completed)
+            .values(chat=cid, revision=rid, parameters=data)
+            .on_conflict_do_update(
+                index_elements=["chat"], set_={"revision": rid, "parameters": data}
+            )
+        )
+        return data["id"]
+
+
+def completed_cases(owner, exclude):
+    with engine.connect() as conn:
+        return list(
+            conn.scalars(
+                select(completed.c.parameters)
+                .join(chats)
+                .where(chats.c.owner == owner, completed.c.chat != exclude)
+                .order_by(completed.c.created.desc(), completed.c.revision)
+            )
+        )
+
+
+def completed_revision(owner, cid):
+    with engine.connect() as conn:
+        return conn.scalar(
+            select(completed.c.revision)
+            .join(chats)
+            .where(chats.c.owner == owner, completed.c.chat == cid)
+        )

@@ -6,6 +6,7 @@ from io import BytesIO
 
 import httpx
 from aiogram import Bot, Dispatcher
+from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile, Message, Update
 
 dp = Dispatcher()
@@ -18,7 +19,7 @@ HELP = """Отправьте текст брифа или документ TXT, 
 /history — мои диалоги
 /versions — редакции
 /list — варианты
-/excel — смета текущей версии"""
+/excel — смета текущей версии\n/complete — отметить выполненный заказ для будущих подборов"""
 
 
 def summary(plan):
@@ -48,6 +49,14 @@ async def answer(m, text):
         await m.answer(text[i : i + 1900])
 
 
+async def send_estimate(m, api, rid, number):
+    try:
+        data = (await api.get(f"revisions/{rid}/estimate.xlsx")).raise_for_status().content
+        await m.answer_document(BufferedInputFile(data, filename=f"Ambitica-v{number}.xlsx"))
+    except (httpx.HTTPError, TelegramAPIError):
+        await answer(m, f"Не удалось отправить смету. План сохранён. Повторите /excel_{number}.")
+
+
 async def handle(m, update_id, api):
     uid = m.chat.id
     text = (m.text or "").strip()
@@ -69,7 +78,7 @@ async def handle(m, update_id, api):
         chat = (await api.get("conversations/" + cid)).raise_for_status().json()
         active[uid] = cid
         log = "\n".join(f"Вы · {t['text']}\n{t['answer']}" for t in chat["messages"])
-        return await answer(m, log + ("\n" + summary(chat["plan"]) if chat["plan"] else "") or HELP)
+        return await answer(m, log or HELP)
     if m.document:
         doc = m.document
         if not doc.file_size or doc.file_size > 4_000_000:
@@ -102,6 +111,20 @@ async def handle(m, update_id, api):
         ids = [t["revision"] for t in chat["messages"] if t["revision"]]
         if not plan:
             return await answer(m, "Сначала дополните бриф.")
+        if text == "/complete":
+            if not plan["lines"]:
+                return await answer(m, "Пустую смету нельзя отметить выполненной.")
+            return await answer(
+                m,
+                f"Заказ выполнен? Чтобы сохранить редакцию {plan['number']} как кейс вместо предыдущей, подтвердите /done_{plan['id']}",
+            )
+        if text.startswith("/done_"):
+            if text[6:] != plan["id"] or not plan["lines"]:
+                return await answer(
+                    m, "Редакция изменилась. Проверьте /show и повторите /complete."
+                )
+            (await api.post(f"revisions/{plan['id']}/complete")).raise_for_status()
+            return await answer(m, "Выполненный заказ добавлен в кейсы.")
         if text == "/versions":
             return await answer(
                 m, "\n".join(f"Версия {i}  /show_{i}  /excel_{i}" for i in range(1, len(ids) + 1))
@@ -127,10 +150,7 @@ async def handle(m, update_id, api):
             return await answer(
                 m, summary((await api.get("revisions/" + rid)).raise_for_status().json())
             )
-        data = (await api.get(f"revisions/{rid}/estimate.xlsx")).raise_for_status().content
-        return await m.answer_document(
-            BufferedInputFile(data, filename=f"Ambitica-v{number or len(ids)}.xlsx")
-        )
+        return await send_estimate(m, api, rid, number or len(ids))
     turn = (
         (
             await api.post(
@@ -145,10 +165,10 @@ async def handle(m, update_id, api):
         .raise_for_status()
         .json()
     )
-    if turn["revision"]:
+    await answer(m, turn["answer"])
+    if turn["revision"] and turn["has_estimate"]:
         plan = (await api.get("revisions/" + turn["revision"])).raise_for_status().json()
-        return await answer(m, summary(plan))
-    return await answer(m, turn["answer"])
+        await send_estimate(m, api, plan["id"], plan["number"])
 
 
 @dp.message()
