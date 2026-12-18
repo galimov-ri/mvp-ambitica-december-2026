@@ -1,0 +1,53 @@
+name: MVP checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ambitica
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ambitica"
+          --health-interval 3s --health-timeout 5s --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1/ambitica
+      AMBITICA_MODE: demo
+      AMBITICA_AI: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: uv sync --frozen
+      - run: npm ci --prefix apps/web
+      - run: uv run ruff check apps modules tools tests
+      - run: uv run ruff format --check apps modules tools tests
+      - run: uv run mypy apps modules tools
+      - run: uv run alembic upgrade head
+      - run: uv run pytest -q
+      - run: uv run python -m tools.evaluate
+      - run: uv run python -m tools.catalog --activate
+      - run: |
+          mkdir -p .local
+          uv run python -c 'import json, apps.api.main as api; print(json.dumps(api.app.openapi()))' > .local/openapi.json
+          npm --prefix apps/web run types
+          git diff --exit-code apps/web/schema.ts
+      - run: npm --prefix apps/web run build
+      - run: npm --prefix apps/web test
+      - run: apps/web/node_modules/.bin/playwright install --with-deps chromium
+      - run: |
+          uv run uvicorn apps.api.main:app --no-access-log &
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/v1/config
+          npm --prefix apps/web run e2e

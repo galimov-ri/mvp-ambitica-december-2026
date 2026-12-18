@@ -2,7 +2,31 @@
 
 **Амбитика · черновик indoor-предложения для байера.** Из текста брифа и переданного среза каталога получить обоснованный подбор, обсудить правки, скачать смету в рублях и увидеть, что проверить вручную.
 
-Это подготовка к генерации. Здесь есть инструкции, контрольные примеры и проектные решения. Приложения, установленных зависимостей, рабочего CI и данных заказчика в Git пока нет.
+В репозитории есть FastAPI, PostgreSQL, веб на основе Ambitica_Demo, бот Telegram, адаптер GigaChat, локальный разбор брифов и экспорт XLSX. Учебные данные и макет сметы позволяют пройти сценарий до получения доступов.
+
+## Запуск демо
+
+Из корня в Bash с Python 3.12, uv, Node.js 22.12+ и Docker Compose. При первой установке задайте POSTGRES_PASSWORD через окружение. Команда ниже создаёт локальный пароль и сохраняет его в игнорируемом .env при отсутствии файла. Повторный запуск использует тот же пароль.
+
+```bash
+mkdir -p .local
+if [ ! -e .env ]; then (umask 077 && printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env); fi
+export POSTGRES_PASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)"
+export DATABASE_URL="postgresql+psycopg://ambitica:$POSTGRES_PASSWORD@127.0.0.1:55432/ambitica"
+export AMBITICA_MODE=demo AMBITICA_AI=local
+docker compose up -d --wait db
+uv sync --frozen
+uv run alembic upgrade head
+if [ ! -f .local/demo.xlsx ]; then uv run python -m tools.catalog --sample .local/demo.xlsx; fi
+uv run python -m tools.catalog --file .local/demo.xlsx --activate
+npm ci --prefix apps/web
+npm --prefix apps/web run build
+uv run uvicorn apps.api.main:app --no-access-log
+```
+
+Откройте локальный порт 8000. Первый визит в учебном режиме создаёт пример NORD. Для существующей PostgreSQL 16 достаточно своего DATABASE_URL с драйвером postgresql+psycopg и команд начиная с установки зависимостей, с теми же AMBITICA_MODE и AMBITICA_AI. Демо предназначено только для синтетики. Чтобы завершить работу, нажмите Ctrl+C и выполните `docker compose stop db` для базы Compose.
+
+[Инструкция байера](docs/buyer.md) · [Каталог, ключи, тесты и пилот](ops/README.md) · [Результаты проверки](tests/results.md) · [Сценарий презентации](docs/demo.md)
 
 ## С чего начать
 
@@ -14,9 +38,7 @@
 2. [Единая архитектура](docs/architecture.md) → [последовательность генерации](docs/mvp.md). Выберите первый незавершённый шаг по его критерию выхода.
 3. Откройте локальные AGENTS.md по пути к каждому изменяемому файлу. Подберите [навык](.agents/skills/README.md), [проверку](tests/acceptance.md) и при необходимости [инструмент](tools/README.md).
 
-**Первая задача для агента после разрешения на генерацию**
-
-> Примени $mvp-step. Выполни шаг 01 из docs/mvp.md на синтетике. Прочитай правила затронутых каталогов, перечисли допущения, реализуй только этот шаг с проверками и зафиксируй команды воспроизведения. Не используй внешние учётные данные. В отчёте отдели проверенное от оставшихся зависимостей.
+Для продолжения примените $mvp-step и сверьтесь с открытыми условиями в отчёте проверки.
 
 ## Распределение работы
 
